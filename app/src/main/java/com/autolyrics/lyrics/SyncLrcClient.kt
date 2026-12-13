@@ -37,8 +37,12 @@ object SyncLrcClient {
         val type: LyricsType
     )
 
-    fun getLyrics(trackName: String, artistName: String): SyncLrcResult? {
-        for (type in LyricsType.entries) {
+    fun getLyrics(
+        trackName: String,
+        artistName: String,
+        types: List<LyricsType> = LyricsType.entries
+    ): SyncLrcResult? {
+        for (type in types) {
             val result = fetchLyrics(trackName, artistName, type)
             if (result != null) return result
         }
