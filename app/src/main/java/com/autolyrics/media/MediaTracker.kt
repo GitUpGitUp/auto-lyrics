@@ -284,7 +284,7 @@ class MediaTracker private constructor(context: Context) {
                     }
                 }
 
-                val result = fetchFromSyncLrc(track) ?: fetchFromLrcLib(track)
+                val result = findLyrics(track)
 
                 withContext(Dispatchers.Main) {
                     if (_state.value.track != track) return@withContext
@@ -353,7 +353,7 @@ class MediaTracker private constructor(context: Context) {
                     if (lyricsCache.get(title, artist) != null) return@launch
 
                     val nextTrack = TrackInfo(title, artist, "", 0)
-                    val result = fetchFromSyncLrc(nextTrack) ?: fetchFromLrcLib(nextTrack)
+                    val result = findLyrics(nextTrack)
                     if (result != null) {
                         lyricsCache.put(title, artist, result.lines, result.status, result.source)
                     }
@@ -371,9 +371,50 @@ class MediaTracker private constructor(context: Context) {
         val source: String
     )
 
-    private fun fetchFromSyncLrc(track: TrackInfo): FetchResult? {
+    /**
+     * Tries progressively looser title/artist variants (see [MetadataCleaner.searchVariants]),
+     * querying both sources in parallel for each. Synced lyrics from any variant win over
+     * plain lyrics; plain lyrics are kept as a fallback in case nothing synced turns up.
+     */
+    private suspend fun findLyrics(track: TrackInfo): FetchResult? = coroutineScope {
+        val syncedTypes = listOf(SyncLrcClient.LyricsType.KARAOKE, SyncLrcClient.LyricsType.SYNCED)
+        val variants = MetadataCleaner.searchVariants(track.title, track.artist)
+        if (variants.isEmpty()) return@coroutineScope null
+        var plainFallback: FetchResult? = null
+
+        for ((title, artist) in variants) {
+            val variant = track.copy(title = title, artist = artist)
+            val syncLrc = async { fetchFromSyncLrc(variant, syncedTypes) }
+            val lrcLib = async { fetchFromLrcLib(variant) }
+            val results = listOfNotNull(syncLrc.await(), lrcLib.await())
+            results.firstOrNull { it.status == LyricsStatus.FOUND }?.let { return@coroutineScope it }
+            if (plainFallback == null) plainFallback = results.firstOrNull()
+        }
+
+        // Last resort: free-text search on LRCLIB, accepted only if the duration matches.
+        val durationSec = if (track.durationMs > 0) (track.durationMs / 1000).toInt() else 0
+        val loose = variants.last()
+        val freeText = try {
+            LrcLibClient.searchFreeText("${loose.first} ${loose.second}".trim(), durationSec)
+        } catch (_: Exception) {
+            null
+        }
+        freeText?.let { toFetchResult(it) }?.let { result ->
+            if (result.status == LyricsStatus.FOUND || plainFallback == null) return@coroutineScope result
+        }
+
+        plainFallback ?: fetchFromSyncLrc(
+            track.copy(title = variants[0].first, artist = variants[0].second),
+            listOf(SyncLrcClient.LyricsType.PLAIN)
+        )
+    }
+
+    private fun fetchFromSyncLrc(
+        track: TrackInfo,
+        types: List<SyncLrcClient.LyricsType> = SyncLrcClient.LyricsType.entries
+    ): FetchResult? {
         val result = try {
-            SyncLrcClient.getLyrics(track.title, track.artist)
+            SyncLrcClient.getLyrics(track.title, track.artist, types)
         } catch (_: Exception) {
             null
         } ?: return null
@@ -415,6 +456,10 @@ class MediaTracker private constructor(context: Context) {
             null
         } ?: return null
 
+        return toFetchResult(result)
+    }
+
+    private fun toFetchResult(result: LrcLibClient.LrcLibResponse): FetchResult? {
         if (result.syncedLyrics != null) {
             val lines = LrcParser.parse(result.syncedLyrics)
             val hasRealText = lines.any { it.text != "♪" && it.text.isNotBlank() }

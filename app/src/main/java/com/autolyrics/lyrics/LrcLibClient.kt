@@ -36,38 +36,51 @@ object LrcLibClient {
         albumName: String,
         durationSec: Int
     ): LrcLibResponse? {
-        // Priority 1: exact match with synced lyrics
-        if (durationSec > 0 && albumName.isNotBlank()) {
-            val exact = getExact(trackName, artistName, albumName, durationSec)
-            if (exact?.syncedLyrics != null) return exact
-        }
+        // Priority 1: exact match (with album when we have one)
+        val exact = if (durationSec > 0 && albumName.isNotBlank()) {
+            getExact(trackName, artistName, albumName, durationSec)
+        } else null
+        if (exact?.syncedLyrics != null) return exact
 
-        // Priority 2: search for synced lyrics (duration-guarded)
+        // Priority 2: search for synced lyrics, closest duration wins
         val searchResults = searchAll(trackName, artistName)
-        val syncedResult = searchResults.firstOrNull {
-            it.syncedLyrics != null && withinDuration(it, durationSec)
-        }
-        if (syncedResult != null) return syncedResult
+        pickBest(searchResults, durationSec, synced = true)?.let { return it }
 
         // Priority 3: exact match without album for synced lyrics
-        if (durationSec > 0) {
-            val exactNoAlbum = getExact(trackName, artistName, "", durationSec)
-            if (exactNoAlbum?.syncedLyrics != null) return exactNoAlbum
-        }
+        val exactNoAlbum = if (durationSec > 0) getExact(trackName, artistName, "", durationSec) else null
+        if (exactNoAlbum?.syncedLyrics != null) return exactNoAlbum
 
-        // Priority 4: exact match with any lyrics (including plain)
-        if (durationSec > 0 && albumName.isNotBlank()) {
-            val exact = getExact(trackName, artistName, albumName, durationSec)
-            if (exact?.plainLyrics != null) return exact
-        }
+        // Priority 4: plain lyrics from exact match, then from search
+        if (exact?.plainLyrics != null) return exact
+        if (exactNoAlbum?.plainLyrics != null) return exactNoAlbum
+        return pickBest(searchResults, durationSec, synced = false)
+    }
 
-        // Priority 5: search result with plain lyrics (duration-guarded)
-        val plainResult = searchResults.firstOrNull {
-            it.plainLyrics != null && withinDuration(it, durationSec)
-        }
-        if (plainResult != null) return plainResult
+    /**
+     * Free-text search (LRCLIB's `q` parameter), used as a last resort when the
+     * title/artist split from the player doesn't line up with LRCLIB's records.
+     */
+    fun searchFreeText(query: String, durationSec: Int): LrcLibResponse? {
+        val url = "$BASE_URL/search".toHttpUrl().newBuilder()
+            .addQueryParameter("q", query)
+            .build()
+        val results = runSearch(url.toString())
+        // Free text is loose, so only accept it when the duration confirms the match.
+        if (durationSec <= 0) return null
+        return pickBest(results, durationSec, synced = true)
+            ?: pickBest(results, durationSec, synced = false)
+    }
 
-        return null
+    private fun pickBest(results: List<LrcLibResponse>, durationSec: Int, synced: Boolean): LrcLibResponse? {
+        val candidates = results.filter {
+            it.instrumental != true &&
+                (if (synced) it.syncedLyrics != null else it.plainLyrics != null) &&
+                withinDuration(it, durationSec)
+        }
+        if (durationSec <= 0) return candidates.firstOrNull()
+        return candidates.minByOrNull { r ->
+            r.duration?.let { kotlin.math.abs(it - durationSec) } ?: Int.MAX_VALUE
+        }
     }
 
     private fun withinDuration(result: LrcLibResponse, durationSec: Int): Boolean {
@@ -111,8 +124,12 @@ object LrcLibClient {
             urlBuilder.addQueryParameter("artist_name", artistName)
         }
 
+        return runSearch(urlBuilder.build().toString())
+    }
+
+    private fun runSearch(url: String): List<LrcLibResponse> {
         val request = Request.Builder()
-            .url(urlBuilder.build())
+            .url(url)
             .header("User-Agent", USER_AGENT)
             .build()
 
