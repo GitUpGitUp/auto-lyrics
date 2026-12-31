@@ -37,6 +37,8 @@ class MediaTracker private constructor(context: Context) {
     val state: StateFlow<LyricsState> = _state.asStateFlow()
 
     private var activeController: MediaController? = null
+    private var externalControllerBackup: MediaController? = null
+    private var localMode = false
     private var lastPositionMs: Long = 0
     private var lastPositionUpdateTime: Long = 0
     private var playbackSpeed: Float = 1.0f
@@ -172,7 +174,108 @@ class MediaTracker private constructor(context: Context) {
         }
     }
 
+    fun isLocalMode(): Boolean = localMode
+
+    fun startLocalTrack(
+        track: TrackInfo,
+        positionMs: Long,
+        isPlaying: Boolean,
+        albumArt: Bitmap? = null
+    ) {
+        localMode = true
+        handler.removeCallbacks(trackChangeRunnable)
+        handler.removeCallbacks(positionChecker)
+        translationJob?.cancel()
+        artJob?.cancel()
+
+        lastPositionMs = positionMs.coerceAtLeast(0L)
+        lastPositionUpdateTime = SystemClock.elapsedRealtime()
+        playbackSpeed = 1.0f
+
+        _state.value = _state.value.copy(
+            track = track,
+            lines = emptyList(),
+            currentIndex = -1,
+            currentWordIndex = -1,
+            isPlaying = isPlaying,
+            status = LyricsStatus.LOADING,
+            source = "",
+            albumArt = albumArt,
+            albumColors = null,
+            translatedLines = null,
+            detectedLanguage = null
+        )
+
+        fetchLyrics(track)
+        extractAlbumColors(albumArt)
+
+        if (isPlaying) {
+            handler.post(positionChecker)
+        }
+    }
+
+    fun updateLocalPlayback(positionMs: Long, isPlaying: Boolean) {
+        if (!localMode) return
+        lastPositionMs = positionMs.coerceAtLeast(0L)
+        lastPositionUpdateTime = SystemClock.elapsedRealtime()
+        playbackSpeed = 1.0f
+
+        val cur = _state.value
+        if (cur.isPlaying != isPlaying) {
+            _state.value = cur.copy(isPlaying = isPlaying)
+        }
+
+        handler.removeCallbacks(positionChecker)
+        if (isPlaying) {
+            handler.post(positionChecker)
+        }
+        updateCurrentPosition()
+    }
+
+    fun updateLocalTrackMetadata(track: TrackInfo) {
+        if (!localMode) return
+        val current = _state.value.track
+        if (current?.title == track.title && current.artist == track.artist) {
+            if (current.durationMs != track.durationMs) {
+                _state.value = _state.value.copy(track = track)
+            }
+            return
+        }
+
+        translationJob?.cancel()
+        _state.value = _state.value.copy(
+            track = track,
+            lines = emptyList(),
+            currentIndex = -1,
+            currentWordIndex = -1,
+            status = LyricsStatus.LOADING,
+            source = "",
+            translatedLines = null,
+            detectedLanguage = null
+        )
+        fetchLyrics(track)
+    }
+
+    fun stopLocalTrack() {
+        if (!localMode) return
+        localMode = false
+        handler.removeCallbacks(positionChecker)
+        handler.removeCallbacks(trackChangeRunnable)
+        translationJob?.cancel()
+        fetchJob?.cancel()
+
+        val backup = externalControllerBackup
+        if (backup != null) {
+            onMediaSessionChanged(backup)
+        } else {
+            _state.value = LyricsState(offsetMs = lyricsOffsetMs)
+        }
+    }
+
     fun onMediaSessionChanged(controller: MediaController?) {
+        externalControllerBackup = controller
+        if (localMode) return
+
         activeController?.unregisterCallback(mediaCallback)
         activeController = controller
 
@@ -190,6 +293,7 @@ class MediaTracker private constructor(context: Context) {
     }
 
     private fun handleMetadataChanged(metadata: MediaMetadata?) {
+        if (localMode) return
         if (metadata == null) return
 
         val rawTitle = metadata.getString(MediaMetadata.METADATA_KEY_TITLE)
@@ -237,6 +341,7 @@ class MediaTracker private constructor(context: Context) {
     }
 
     private fun handlePlaybackStateChanged(pbState: PlaybackState?) {
+        if (localMode) return
         if (pbState == null) return
 
         val isPlaying = pbState.state == PlaybackState.STATE_PLAYING

@@ -13,7 +13,14 @@
 -keep class com.autolyrics.lyrics.LyricsCache$CachedResult { *; }
 -keep class com.autolyrics.lyrics.LyricsCache$CachedLine { *; }
 -keep class com.autolyrics.lyrics.LyricsCache$CachedWord { *; }
+-keep class com.autolyrics.karaoke.KaraokeTrack { *; }
 
 # MediaBrowserService
 -keep class androidx.media.** { *; }
 -keep class android.support.v4.media.** { *; }
+
+# NewPipeExtractor
+-keep class org.mozilla.javascript.** { *; }
+-keep class org.mozilla.classfile.ClassFileWriter
+-dontwarn org.mozilla.javascript.tools.**
+-dontwarn org.schabi.newpipe.**

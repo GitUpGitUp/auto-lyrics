@@ -11,8 +11,8 @@ android {
         applicationId = "com.autolyrics"
         minSdk = 26
         targetSdk = 34
-        versionCode = 30
-        versionName = "1.9.6"
+        versionCode = 31
+        versionName = "1.10.0"
     }
 
     signingConfigs {
@@ -39,6 +39,7 @@ android {
     }
 
     compileOptions {
+        isCoreLibraryDesugaringEnabled = true
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
@@ -71,4 +72,10 @@ dependencies {
 
     // Coroutines
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.7.3")
+
+    // Core library desugaring (required by NewPipeExtractor Java 17 APIs on minSdk 26)
+    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs_nio:2.0.4")
+
+    // YouTube search & audio extraction (pure Java release compatible with Kotlin 1.9.22)
+    implementation("com.github.TeamNewPipe:NewPipeExtractor:v0.27.1")
 }

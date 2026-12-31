@@ -1,11 +1,14 @@
 package com.autolyrics.auto
 
+import android.content.Intent
 import android.content.SharedPreferences
 import android.graphics.Bitmap
 import android.media.session.MediaController
 import android.media.session.PlaybackState
+import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
+import android.os.IBinder
 import android.os.Looper
 import android.support.v4.media.MediaBrowserCompat
 import android.support.v4.media.MediaDescriptionCompat
@@ -13,6 +16,8 @@ import android.support.v4.media.MediaMetadataCompat
 import android.support.v4.media.session.MediaSessionCompat
 import android.support.v4.media.session.PlaybackStateCompat
 import androidx.media.MediaBrowserServiceCompat
+import com.autolyrics.R
+import com.autolyrics.karaoke.KaraokePlayer
 import com.autolyrics.media.MediaTracker
 import com.autolyrics.model.LyricLine
 import com.autolyrics.model.LyricsState
@@ -24,8 +29,12 @@ class LyricsBrowserService : MediaBrowserServiceCompat() {
 
     private lateinit var mediaSession: MediaSessionCompat
     private lateinit var mediaTracker: MediaTracker
+    private lateinit var carConnectionObserver: CarConnectionObserver
     private val scope = CoroutineScope(Dispatchers.Main + SupervisorJob())
     private val handler = Handler(Looper.getMainLooper())
+
+    private var aaClientConnected = false
+    private var boundCount = 0
 
     private var lastNotifyTime = 0L
     private var pendingNotify = false
@@ -60,6 +69,7 @@ class LyricsBrowserService : MediaBrowserServiceCompat() {
 
     companion object {
         private const val ROOT_ID = "root"
+        private const val LYRICS_TAB_ID = "lyrics_tab"
         private const val SYNC_MENU_ID = "sync_menu"
         private const val SYNC_MINUS_ID = "sync_minus"
         private const val SYNC_PLUS_ID = "sync_plus"
@@ -72,25 +82,53 @@ class LyricsBrowserService : MediaBrowserServiceCompat() {
         private const val SUBTITLE_KARAOKE_WINDOW_MS = 300L
         private const val SESSION_REFRESH_MS = 1500L
         private const val PLAIN_LOOP_DELAY_MS = 2000L
+
+        private const val CONTENT_STYLE_SUPPORTED = "android.media.browse.CONTENT_STYLE_SUPPORTED"
+        private const val CONTENT_STYLE_BROWSABLE_HINT = "android.media.browse.CONTENT_STYLE_BROWSABLE_HINT"
+        private const val CONTENT_STYLE_PLAYABLE_HINT = "android.media.browse.CONTENT_STYLE_PLAYABLE_HINT"
+        private const val CONTENT_STYLE_LIST_ITEM_HINT_VALUE = 1
+
+        private val CAR_CLIENT_PACKAGES = setOf(
+            "com.google.android.projection.gearhead",
+            "com.android.car.media",
+            "com.google.android.autosimulator",
+            "com.google.android.carassistant"
+        )
     }
 
     override fun onCreate() {
         super.onCreate()
         mediaTracker = MediaTracker.getInstance(this)
+        carConnectionObserver = CarConnectionObserver.getInstance(this)
+        carConnectionObserver.start()
 
         val prefs = getSharedPreferences("auto_lyrics_prefs", MODE_PRIVATE)
         aaKaraokeEnabled = prefs.getBoolean("aa_karaoke_enabled", true)
         aaOffsetMs = prefs.getLong("aa_offset_ms", 0L)
         prefs.registerOnSharedPreferenceChangeListener(prefsListener)
 
+        // Stay inactive until Android Auto connects so Auto Lyrics never
+        // hijacks the phone's media player / quick settings controls.
         mediaSession = MediaSessionCompat(this, "AutoLyrics").apply {
             setCallback(SessionCallback())
-            isActive = true
+            isActive = false
         }
         sessionToken = mediaSession.sessionToken
 
         scope.launch {
+            carConnectionObserver.isCarConnected.collectLatest { connected ->
+                if (connected) {
+                    syncSessionActiveState()
+                } else {
+                    aaClientConnected = false
+                    deactivateMediaSession()
+                }
+            }
+        }
+
+        scope.launch {
             mediaTracker.state.collectLatest { state ->
+                if (!isAndroidAutoActive()) return@collectLatest
                 updateMediaSession(state)
                 throttledNotifyChildren(state)
             }
@@ -99,6 +137,7 @@ class LyricsBrowserService : MediaBrowserServiceCompat() {
         scope.launch {
             while (isActive) {
                 delay(200)
+                if (!isAndroidAutoActive()) continue
                 updateSubtitleKaraoke()
             }
         }
@@ -106,6 +145,7 @@ class LyricsBrowserService : MediaBrowserServiceCompat() {
         scope.launch {
             while (isActive) {
                 delay(PLAIN_LOOP_DELAY_MS)
+                if (!isAndroidAutoActive()) continue
                 val state = mediaTracker.state.value
                 if (state.isPlaying && state.status == LyricsStatus.PLAIN_ONLY && state.lines.isNotEmpty()) {
                     throttledNotifyChildren(state)
@@ -116,30 +156,121 @@ class LyricsBrowserService : MediaBrowserServiceCompat() {
         scope.launch {
             while (isActive) {
                 delay(SESSION_REFRESH_MS)
+                if (!isAndroidAutoActive()) continue
                 val state = mediaTracker.state.value
                 if (state.isPlaying && state.track != null) {
-                    mediaSession.isActive = true
+                    if (!mediaSession.isActive) {
+                        mediaSession.isActive = true
+                    }
                     mediaSession.setPlaybackState(buildPlaybackState(state))
                 }
             }
         }
     }
 
+    override fun onBind(intent: Intent?): IBinder? {
+        boundCount++
+        return super.onBind(intent)
+    }
+
+    override fun onRebind(intent: Intent?) {
+        boundCount++
+        super.onRebind(intent)
+    }
+
+    override fun onUnbind(intent: Intent?): Boolean {
+        boundCount = (boundCount - 1).coerceAtLeast(0)
+        if (boundCount == 0 && !carConnectionObserver.isCarConnected.value) {
+            aaClientConnected = false
+            syncSessionActiveState()
+        }
+        return true
+    }
+
     override fun onDestroy() {
         getSharedPreferences("auto_lyrics_prefs", MODE_PRIVATE)
             .unregisterOnSharedPreferenceChangeListener(prefsListener)
+        handler.removeCallbacksAndMessages(null)
         scope.cancel()
-        mediaSession.isActive = false
+        deactivateMediaSession()
         mediaSession.release()
         super.onDestroy()
+    }
+
+    private fun isAndroidAutoActive(): Boolean {
+        return carConnectionObserver.isCarConnected.value || aaClientConnected
+    }
+
+    private fun isCarClient(pkg: String): Boolean {
+        return pkg in CAR_CLIENT_PACKAGES ||
+            pkg.startsWith("com.android.car.") ||
+            pkg.startsWith("com.google.android.projection.")
+    }
+
+    private fun syncSessionActiveState() {
+        if (isAndroidAutoActive()) {
+            val state = mediaTracker.state.value
+            if (!mediaSession.isActive) {
+                mediaSession.isActive = true
+            }
+            updateMediaSession(state)
+            notifyChildrenChanged(LYRICS_TAB_ID)
+            notifyChildrenChanged(SYNC_MENU_ID)
+        } else {
+            deactivateMediaSession()
+        }
+    }
+
+    private fun deactivateMediaSession() {
+        handler.removeCallbacksAndMessages(null)
+        pendingNotify = false
+        lastSubtitleText = null
+        resetKaraokeState()
+        if (::mediaSession.isInitialized) {
+            mediaSession.setPlaybackState(
+                PlaybackStateCompat.Builder()
+                    .setState(PlaybackStateCompat.STATE_NONE, 0L, 0f)
+                    .build()
+            )
+            mediaSession.setMetadata(null)
+            mediaSession.isActive = false
+        }
+    }
+
+    private fun buildRootExtras(): Bundle {
+        return Bundle().apply {
+            putBoolean(CONTENT_STYLE_SUPPORTED, true)
+            putInt(CONTENT_STYLE_BROWSABLE_HINT, CONTENT_STYLE_LIST_ITEM_HINT_VALUE)
+            putInt(CONTENT_STYLE_PLAYABLE_HINT, CONTENT_STYLE_LIST_ITEM_HINT_VALUE)
+        }
     }
 
     override fun onGetRoot(
         clientPackageName: String,
         clientUid: Int,
         rootHints: Bundle?
-    ): BrowserRoot {
-        return BrowserRoot(ROOT_ID, null)
+    ): BrowserRoot? {
+        // Reject media resumption probes (e.g., phone Quick Settings carousel)
+        if (rootHints?.getBoolean(BrowserRoot.EXTRA_RECENT, false) == true) {
+            return null
+        }
+
+        val isCar = isCarClient(clientPackageName)
+        val carConnected = carConnectionObserver.isCarConnected.value
+
+        if (rootHints?.getBoolean(BrowserRoot.EXTRA_SUGGESTED, false) == true &&
+            !isCar && !carConnected
+        ) {
+            return null
+        }
+
+        if (!isCar && !carConnected) {
+            return null
+        }
+
+        aaClientConnected = true
+        syncSessionActiveState()
+        return BrowserRoot(ROOT_ID, buildRootExtras())
     }
 
     override fun onLoadChildren(
@@ -149,17 +280,39 @@ class LyricsBrowserService : MediaBrowserServiceCompat() {
         val state = mediaTracker.state.value
         val items = mutableListOf<MediaBrowserCompat.MediaItem>()
 
-        if (parentId == SYNC_MENU_ID) {
-            buildSyncMenu(state, items)
-            result.sendResult(items)
-            return
+        when (parentId) {
+            ROOT_ID -> {
+                // Keep top-level root strictly FLAG_BROWSABLE with 2 stable tabs
+                // to comply with Android Auto distraction-optimization rules.
+                items.add(
+                    buildBrowsableItem(
+                        id = LYRICS_TAB_ID,
+                        title = "Lyrics",
+                        subtitle = null,
+                        iconRes = R.drawable.ic_lyrics
+                    )
+                )
+                items.add(
+                    buildBrowsableItem(
+                        id = SYNC_MENU_ID,
+                        title = "Sync",
+                        subtitle = null,
+                        iconRes = R.drawable.ic_settings
+                    )
+                )
+            }
+            LYRICS_TAB_ID -> buildLyricsTab(state, items)
+            SYNC_MENU_ID -> buildSyncMenu(state, items)
+            else -> { /* Empty list for leaf/unknown IDs */ }
         }
 
-        if (parentId == SYNC_MINUS_ID || parentId == SYNC_PLUS_ID) {
-            result.sendResult(items)
-            return
-        }
+        result.sendResult(items)
+    }
 
+    private fun buildLyricsTab(
+        state: LyricsState,
+        items: MutableList<MediaBrowserCompat.MediaItem>
+    ) {
         when (state.status) {
             LyricsStatus.NO_MEDIA -> {
                 items.add(buildTextItem("no_media", "Play a song to see lyrics"))
@@ -179,7 +332,6 @@ class LyricsBrowserService : MediaBrowserServiceCompat() {
             LyricsStatus.FOUND -> {
                 addTrackHeader(state, items)
                 buildWindowedLyrics(state, items)
-                items.add(buildBrowsableItem(SYNC_MENU_ID, "⟳ Sync", "Adjust offset"))
             }
             LyricsStatus.PLAIN_ONLY -> {
                 addTrackHeader(state, items)
@@ -207,11 +359,8 @@ class LyricsBrowserService : MediaBrowserServiceCompat() {
                         items.add(buildTextItem("line_$i", "    $text", pad = true, subtitle = trans))
                     }
                 }
-                items.add(buildBrowsableItem(SYNC_MENU_ID, "⟳ Sync", "Adjust offset"))
             }
         }
-
-        result.sendResult(items)
     }
 
     private fun buildSyncMenu(
@@ -332,7 +481,12 @@ class LyricsBrowserService : MediaBrowserServiceCompat() {
         }
     }
 
-    private fun buildTextItem(id: String, text: String, pad: Boolean = false, subtitle: String? = null): MediaBrowserCompat.MediaItem {
+    private fun buildTextItem(
+        id: String,
+        text: String,
+        pad: Boolean = false,
+        subtitle: String? = null
+    ): MediaBrowserCompat.MediaItem {
         val title = if (pad) text.padEnd(PAD_WIDTH) else text
         val builder = MediaDescriptionCompat.Builder()
             .setMediaId(id)
@@ -344,13 +498,23 @@ class LyricsBrowserService : MediaBrowserServiceCompat() {
         )
     }
 
-    private fun buildBrowsableItem(id: String, title: String, subtitle: String): MediaBrowserCompat.MediaItem {
+    private fun buildBrowsableItem(
+        id: String,
+        title: String,
+        subtitle: String?,
+        iconRes: Int? = null
+    ): MediaBrowserCompat.MediaItem {
+        val builder = MediaDescriptionCompat.Builder()
+            .setMediaId(id)
+            .setTitle(title)
+        if (!subtitle.isNullOrBlank()) {
+            builder.setSubtitle(subtitle)
+        }
+        if (iconRes != null) {
+            builder.setIconUri(Uri.parse("android.resource://$packageName/$iconRes"))
+        }
         return MediaBrowserCompat.MediaItem(
-            MediaDescriptionCompat.Builder()
-                .setMediaId(id)
-                .setTitle(title)
-                .setSubtitle(subtitle)
-                .build(),
+            builder.build(),
             MediaBrowserCompat.MediaItem.FLAG_BROWSABLE
         )
     }
@@ -499,9 +663,13 @@ class LyricsBrowserService : MediaBrowserServiceCompat() {
     }
 
     private fun updateMediaSession(state: LyricsState) {
+        if (!isAndroidAutoActive()) return
+
         val trackChanged = state.track?.title != displayedTrackTitle
         if (trackChanged) {
-            mediaSession.isActive = true
+            if (!mediaSession.isActive) {
+                mediaSession.isActive = true
+            }
             lastSubtitleText = null
             lastAlbumArt = null
             resetKaraokeState()
@@ -523,6 +691,7 @@ class LyricsBrowserService : MediaBrowserServiceCompat() {
     }
 
     private fun updateSubtitleKaraoke() {
+        if (!isAndroidAutoActive()) return
         val state = mediaTracker.state.value
         if (!state.isPlaying) return
         if (state.status != LyricsStatus.FOUND && state.status != LyricsStatus.PLAIN_ONLY) return
@@ -552,7 +721,7 @@ class LyricsBrowserService : MediaBrowserServiceCompat() {
         }
 
         val position = try {
-            mediaTracker.getCurrentPositionMs()
+            mediaTracker.getCurrentPositionMs().coerceAtLeast(0L)
         } catch (_: Exception) {
             0L
         }
@@ -560,12 +729,14 @@ class LyricsBrowserService : MediaBrowserServiceCompat() {
         return PlaybackStateCompat.Builder()
             .setState(pbState, position, if (state.isPlaying) 1.0f else 0f)
             .setActions(
+                PlaybackStateCompat.ACTION_PREPARE or
                 PlaybackStateCompat.ACTION_PLAY or
                 PlaybackStateCompat.ACTION_PAUSE or
                 PlaybackStateCompat.ACTION_SKIP_TO_NEXT or
                 PlaybackStateCompat.ACTION_SKIP_TO_PREVIOUS or
                 PlaybackStateCompat.ACTION_PLAY_PAUSE or
-                PlaybackStateCompat.ACTION_SEEK_TO
+                PlaybackStateCompat.ACTION_SEEK_TO or
+                PlaybackStateCompat.ACTION_PLAY_FROM_MEDIA_ID
             )
             .build()
     }
@@ -602,16 +773,19 @@ class LyricsBrowserService : MediaBrowserServiceCompat() {
     }
 
     private fun forceRefresh() {
+        if (!isAndroidAutoActive()) return
         displayedWindowStart = -1
         displayedWindowEnd = -1
         displayedCurrentIdx = -1
         lastNotifyTime = 0L
         resetKaraokeState()
-        notifyChildrenChanged(ROOT_ID)
+        notifyChildrenChanged(LYRICS_TAB_ID)
         notifyChildrenChanged(SYNC_MENU_ID)
     }
 
     private fun throttledNotifyChildren(state: LyricsState) {
+        if (!isAndroidAutoActive()) return
+
         val statusChanged = state.status != displayedStatus
         val trackChanged = state.track?.title != displayedTrackTitle
 
@@ -625,7 +799,7 @@ class LyricsBrowserService : MediaBrowserServiceCompat() {
             handler.removeCallbacksAndMessages(null)
             pendingNotify = false
             resetKaraokeState()
-            notifyChildrenChanged(ROOT_ID)
+            notifyChildrenChanged(LYRICS_TAB_ID)
             notifyChildrenChanged(SYNC_MENU_ID)
             return
         }
@@ -648,14 +822,15 @@ class LyricsBrowserService : MediaBrowserServiceCompat() {
 
         if (elapsed >= NOTIFY_THROTTLE_MS) {
             lastNotifyTime = now
-            notifyChildrenChanged(ROOT_ID)
+            notifyChildrenChanged(LYRICS_TAB_ID)
             notifyChildrenChanged(SYNC_MENU_ID)
         } else if (!pendingNotify) {
             pendingNotify = true
             handler.postDelayed({
                 pendingNotify = false
+                if (!isAndroidAutoActive()) return@postDelayed
                 lastNotifyTime = System.currentTimeMillis()
-                notifyChildrenChanged(ROOT_ID)
+                notifyChildrenChanged(LYRICS_TAB_ID)
                 notifyChildrenChanged(SYNC_MENU_ID)
             }, NOTIFY_THROTTLE_MS - elapsed)
         }
@@ -681,27 +856,47 @@ class LyricsBrowserService : MediaBrowserServiceCompat() {
 
     private inner class SessionCallback : MediaSessionCompat.Callback() {
         override fun onPlay() {
-            getActiveMediaController()?.transportControls?.play()
+            if (KaraokePlayer.state.value.isActive) {
+                KaraokePlayer.play()
+            } else {
+                getActiveMediaController()?.transportControls?.play()
+            }
         }
 
         override fun onPause() {
-            getActiveMediaController()?.transportControls?.pause()
+            if (KaraokePlayer.state.value.isActive) {
+                KaraokePlayer.pause()
+            } else {
+                getActiveMediaController()?.transportControls?.pause()
+            }
         }
 
         override fun onSkipToNext() {
-            getActiveMediaController()?.transportControls?.skipToNext()
+            if (!KaraokePlayer.state.value.isActive) {
+                getActiveMediaController()?.transportControls?.skipToNext()
+            }
         }
 
         override fun onSkipToPrevious() {
-            getActiveMediaController()?.transportControls?.skipToPrevious()
+            if (!KaraokePlayer.state.value.isActive) {
+                getActiveMediaController()?.transportControls?.skipToPrevious()
+            }
         }
 
         override fun onStop() {
-            getActiveMediaController()?.transportControls?.stop()
+            if (KaraokePlayer.state.value.isActive) {
+                KaraokePlayer.stop(this@LyricsBrowserService)
+            } else {
+                getActiveMediaController()?.transportControls?.stop()
+            }
         }
 
         override fun onSeekTo(pos: Long) {
-            getActiveMediaController()?.transportControls?.seekTo(pos)
+            if (KaraokePlayer.state.value.isActive) {
+                KaraokePlayer.seekTo(pos)
+            } else {
+                getActiveMediaController()?.transportControls?.seekTo(pos)
+            }
         }
 
         override fun onPlayFromMediaId(mediaId: String?, extras: Bundle?) {
@@ -712,7 +907,7 @@ class LyricsBrowserService : MediaBrowserServiceCompat() {
                 else aaOffsetMs += SYNC_STEP_MS
                 getSharedPreferences("auto_lyrics_prefs", MODE_PRIVATE)
                     .edit().putLong("aa_offset_ms", aaOffsetMs).apply()
-                notifyChildrenChanged(ROOT_ID)
+                notifyChildrenChanged(LYRICS_TAB_ID)
                 notifyChildrenChanged(SYNC_MENU_ID)
                 return
             }
@@ -723,7 +918,11 @@ class LyricsBrowserService : MediaBrowserServiceCompat() {
             if (state.status != LyricsStatus.FOUND) return
             val line = state.lines.getOrNull(index) ?: return
             if (line.timeMs > 0) {
-                getActiveMediaController()?.transportControls?.seekTo(line.timeMs)
+                if (KaraokePlayer.state.value.isActive) {
+                    KaraokePlayer.seekTo(line.timeMs)
+                } else {
+                    getActiveMediaController()?.transportControls?.seekTo(line.timeMs)
+                }
             }
         }
     }

@@ -126,6 +126,23 @@
         android:paddingBottom="2dp">
 
         <Button
+            android:id="@+id/btn_karaoke_mode"
+            android:layout_width="wrap_content"
+            android:layout_height="34dp"
+            android:text="🎤 Karaoke"
+            android:textSize="11sp"
+            android:textColor="#FFD54F"
+            android:backgroundTint="#2A2A3E"
+            android:insetTop="0dp"
+            android:insetBottom="0dp"
+            android:textAllCaps="false"
+            android:minWidth="0dp"
+            android:paddingStart="12dp"
+            android:paddingEnd="12dp"
+            android:layout_marginEnd="8dp"
+            style="?attr/materialButtonOutlinedStyle" />
+
+        <Button
             android:id="@+id/btn_performance_mode"
             android:layout_width="wrap_content"
             android:layout_height="34dp"
@@ -444,6 +461,34 @@
                 android:paddingEnd="10dp"
                 style="?attr/materialButtonOutlinedStyle" />
         </LinearLayout>
+
+        <!-- Android Auto connection status & battery optimization fix -->
+        <TextView
+            android:id="@+id/tv_aa_status"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="10dp"
+            android:text="Android Auto: Disconnected (MediaSession off)"
+            android:textColor="#8888AA"
+            android:textSize="12sp" />
+
+        <Button
+            android:id="@+id/btn_battery_opt"
+            android:layout_width="wrap_content"
+            android:layout_height="34dp"
+            android:layout_marginTop="6dp"
+            android:text="Disable Battery Optimization (Fix AA)"
+            android:textSize="11sp"
+            android:textColor="#FFD54F"
+            android:backgroundTint="#2A2A3E"
+            android:insetTop="0dp"
+            android:insetBottom="0dp"
+            android:textAllCaps="false"
+            android:minWidth="0dp"
+            android:paddingStart="12dp"
+            android:paddingEnd="12dp"
+            android:visibility="gone"
+            style="?attr/materialButtonOutlinedStyle" />
     </LinearLayout>
 
     <View

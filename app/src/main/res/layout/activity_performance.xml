@@ -12,31 +12,32 @@
         android:layout_width="match_parent"
         android:layout_height="match_parent"
         android:scaleType="centerCrop"
-        android:alpha="0.15" />
+        android:alpha="0.18" />
 
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="match_parent"
-        android:orientation="vertical"
-        android:gravity="center">
+        android:orientation="vertical">
 
-        <!-- Track info -->
+        <!-- Compact pinned top bar -->
         <LinearLayout
+            android:id="@+id/perf_top_bar"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:orientation="horizontal"
             android:gravity="center_vertical"
-            android:paddingStart="24dp"
-            android:paddingEnd="24dp"
-            android:paddingBottom="24dp">
+            android:paddingStart="16dp"
+            android:paddingEnd="16dp"
+            android:paddingTop="12dp"
+            android:paddingBottom="4dp">
 
             <ImageView
                 android:id="@+id/perf_album_art"
-                android:layout_width="48dp"
-                android:layout_height="48dp"
+                android:layout_width="36dp"
+                android:layout_height="36dp"
                 android:scaleType="centerCrop"
                 android:visibility="gone"
-                android:layout_marginEnd="12dp" />
+                android:layout_marginEnd="10dp" />
 
             <LinearLayout
                 android:layout_width="0dp"
@@ -48,7 +49,7 @@
                     android:id="@+id/perf_track_title"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:textColor="#BBBBBB"
+                    android:textColor="#CCCCCC"
                     android:textSize="14sp"
                     android:maxLines="1"
                     android:ellipsize="end" />
@@ -67,52 +68,116 @@
                 android:id="@+id/perf_source"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:textColor="#666666"
+                android:textColor="#777777"
                 android:textSize="10sp"
                 android:visibility="gone" />
         </LinearLayout>
 
-        <!-- Previous lyric line -->
-        <TextView
-            android:id="@+id/perf_prev_line"
+        <!-- Full-height lyrics viewport -->
+        <LinearLayout
+            android:id="@+id/perf_lyrics_container"
             android:layout_width="match_parent"
-            android:layout_height="wrap_content"
+            android:layout_height="0dp"
+            android:layout_weight="1"
+            android:orientation="vertical"
             android:gravity="center"
-            android:textColor="#444444"
-            android:textSize="18sp"
-            android:lineSpacingMultiplier="1.2"
-            android:paddingStart="32dp"
-            android:paddingEnd="32dp"
-            android:paddingBottom="8dp" />
+            android:paddingStart="14dp"
+            android:paddingEnd="14dp"
+            android:paddingTop="4dp"
+            android:paddingBottom="8dp">
 
-        <!-- Current lyric line -->
-        <TextView
-            android:id="@+id/perf_current_line"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:gravity="center"
-            android:textColor="#FFFFFF"
-            android:textSize="36sp"
-            android:textStyle="bold"
-            android:lineSpacingMultiplier="1.3"
-            android:paddingStart="24dp"
-            android:paddingEnd="24dp"
-            android:paddingTop="12dp"
-            android:paddingBottom="12dp" />
+            <!-- Two lines before (shown on large/unfolded screens) -->
+            <TextView
+                android:id="@+id/perf_prev2_line"
+                android:layout_width="match_parent"
+                android:layout_height="0dp"
+                android:layout_weight="0.7"
+                android:gravity="bottom|center_horizontal"
+                android:textColor="#33FFFFFF"
+                android:textSize="20sp"
+                android:lineSpacingMultiplier="1.1"
+                android:maxLines="2"
+                android:ellipsize="end"
+                android:paddingBottom="4dp"
+                android:visibility="gone" />
 
-        <!-- Next lyric line -->
-        <TextView
-            android:id="@+id/perf_next_line"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:gravity="center"
-            android:textColor="#555555"
-            android:textSize="22sp"
-            android:lineSpacingMultiplier="1.2"
-            android:paddingStart="32dp"
-            android:paddingEnd="32dp"
-            android:paddingTop="8dp" />
+            <!-- Previous lyric line -->
+            <TextView
+                android:id="@+id/perf_prev_line"
+                android:layout_width="match_parent"
+                android:layout_height="0dp"
+                android:layout_weight="1.0"
+                android:gravity="bottom|center_horizontal"
+                android:textColor="#66FFFFFF"
+                android:textSize="22sp"
+                android:lineSpacingMultiplier="1.12"
+                android:maxLines="2"
+                android:ellipsize="end"
+                android:paddingBottom="6dp" />
 
+            <!-- Current lyric line + optional translation -->
+            <LinearLayout
+                android:id="@+id/perf_current_container"
+                android:layout_width="match_parent"
+                android:layout_height="0dp"
+                android:layout_weight="3.0"
+                android:orientation="vertical"
+                android:gravity="center">
+
+                <TextView
+                    android:id="@+id/perf_current_line"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:gravity="center"
+                    android:textColor="#FFFFFF"
+                    android:textSize="48sp"
+                    android:textStyle="bold"
+                    android:includeFontPadding="false"
+                    android:lineSpacingMultiplier="1.15" />
+
+                <TextView
+                    android:id="@+id/perf_current_translation"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:gravity="center"
+                    android:textColor="#99FFFFFF"
+                    android:textSize="18sp"
+                    android:paddingTop="8dp"
+                    android:maxLines="2"
+                    android:ellipsize="end"
+                    android:visibility="gone" />
+            </LinearLayout>
+
+            <!-- Next lyric line -->
+            <TextView
+                android:id="@+id/perf_next_line"
+                android:layout_width="match_parent"
+                android:layout_height="0dp"
+                android:layout_weight="1.0"
+                android:gravity="top|center_horizontal"
+                android:textColor="#77FFFFFF"
+                android:textSize="24sp"
+                android:lineSpacingMultiplier="1.12"
+                android:maxLines="2"
+                android:ellipsize="end"
+                android:paddingTop="6dp" />
+
+            <!-- Two lines ahead (shown on large/unfolded screens) -->
+            <TextView
+                android:id="@+id/perf_next2_line"
+                android:layout_width="match_parent"
+                android:layout_height="0dp"
+                android:layout_weight="0.7"
+                android:gravity="top|center_horizontal"
+                android:textColor="#38FFFFFF"
+                android:textSize="20sp"
+                android:lineSpacingMultiplier="1.1"
+                android:maxLines="2"
+                android:ellipsize="end"
+                android:paddingTop="4dp"
+                android:visibility="gone" />
+
+        </LinearLayout>
     </LinearLayout>
 
     <!-- Tap to exit hint -->
@@ -121,7 +186,7 @@
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
         android:layout_gravity="bottom|center_horizontal"
-        android:layout_marginBottom="24dp"
+        android:layout_marginBottom="10dp"
         android:text="tap anywhere to exit"
         android:textColor="#444444"
         android:textSize="12sp" />

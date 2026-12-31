@@ -6,7 +6,9 @@ import android.content.Intent
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.net.Uri
 import android.os.Bundle
+import android.os.PowerManager
 import android.provider.Settings
 import android.text.SpannableStringBuilder
 import android.text.Spanned
@@ -30,6 +32,8 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
+import com.autolyrics.auto.CarConnectionObserver
+import com.autolyrics.karaoke.KaraokeActivity
 import com.autolyrics.media.MediaListenerService
 import com.autolyrics.media.MediaTracker
 import com.autolyrics.model.AlbumColors
@@ -60,6 +64,8 @@ class MainActivity : AppCompatActivity() {
     private lateinit var switchAaKaraoke: SwitchCompat
     private lateinit var switchTranslation: SwitchCompat
     private lateinit var tvAaDelay: TextView
+    private lateinit var tvAaStatus: TextView
+    private lateinit var btnBatteryOpt: Button
     private lateinit var btnJumpToCurrent: Button
     private lateinit var prefs: SharedPreferences
     private var lastScrolledIndex = -1
@@ -139,6 +145,10 @@ class MainActivity : AppCompatActivity() {
                 View.GONE else View.VISIBLE
         }
 
+        findViewById<Button>(R.id.btn_karaoke_mode).setOnClickListener {
+            startActivity(Intent(this, KaraokeActivity::class.java))
+        }
+
         findViewById<Button>(R.id.btn_performance_mode).setOnClickListener {
             startActivity(Intent(this, PerformanceActivity::class.java))
         }
@@ -177,6 +187,11 @@ class MainActivity : AppCompatActivity() {
 
         switchAaKaraoke = findViewById(R.id.switch_aa_karaoke)
         tvAaDelay = findViewById(R.id.tv_aa_delay)
+        tvAaStatus = findViewById(R.id.tv_aa_status)
+        btnBatteryOpt = findViewById(R.id.btn_battery_opt)
+
+        btnBatteryOpt.setOnClickListener { openBatteryOptimizationSettings() }
+        updateBatteryOptUi()
 
         switchAaKaraoke.isChecked = prefs.getBoolean("aa_karaoke_enabled", true)
         aaOffsetMs = prefs.getLong("aa_offset_ms", 0L)
@@ -232,6 +247,17 @@ class MainActivity : AppCompatActivity() {
 
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
+                launch {
+                    CarConnectionObserver.getInstance(this@MainActivity).isCarConnected.collect { connected ->
+                        if (connected) {
+                            tvAaStatus.text = "Android Auto: Connected (MediaSession active)"
+                            tvAaStatus.setTextColor(Color.parseColor("#81C784"))
+                        } else {
+                            tvAaStatus.text = "Android Auto: Disconnected (MediaSession off)"
+                            tvAaStatus.setTextColor(Color.parseColor("#8888AA"))
+                        }
+                    }
+                }
                 mediaTracker.state.collect { state ->
                     updatePermissionUi()
                     updateDelayDisplay(state.offsetMs)
@@ -479,6 +505,29 @@ class MainActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         updatePermissionUi()
+        updateBatteryOptUi()
+        CarConnectionObserver.getInstance(this).refresh()
+    }
+
+    private fun updateBatteryOptUi() {
+        val pm = getSystemService(POWER_SERVICE) as? PowerManager
+        val ignoring = pm?.isIgnoringBatteryOptimizations(packageName) == true
+        btnBatteryOpt.visibility = if (ignoring) View.GONE else View.VISIBLE
+    }
+
+    private fun openBatteryOptimizationSettings() {
+        try {
+            startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+        } catch (_: Exception) {
+            try {
+                startActivity(
+                    Intent(
+                        Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                        Uri.parse("package:$packageName")
+                    )
+                )
+            } catch (_: Exception) { }
+        }
     }
 
     override fun onDestroy() {

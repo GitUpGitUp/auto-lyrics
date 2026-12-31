@@ -30,16 +30,17 @@ AutoLyricsApp (Application)
        └─ AlbumColorExtractor — Palette API color extraction
 
   Phone UI
-  ├─ MainActivity — main lyrics view, settings, sync tools
-  └─ PerformanceActivity — full-screen immersive karaoke view
+  ├─ MainActivity — main lyrics view, settings, sync tools, AA status & battery opt shortcut
+  ├─ PerformanceActivity — foldable-responsive full-screen karaoke view (dynamic auto-fit)
+  └─ karaoke/KaraokeActivity — experimental local vocal remover + optional YouTube search/download
 
   Android Auto
-  ├─ LyricsBrowserService (MediaBrowserServiceCompat)
-  │   ├─ Browse tree (onLoadChildren) — flat single-level: track header + windowed lyrics + sync controls
-  │   ├─ MediaSession — metadata (title, art, subtitle), playback state
-  │   ├─ Karaoke bracket builder — buildKaraokeText()
-  │   └─ Transport controls proxy — forwards play/pause/seek to source player
-  └─ BootReceiver — starts service on boot/package replace
+  ├─ CarConnectionObserver — watches Jetpack CarConnection provider & broadcast
+  └─ LyricsBrowserService (MediaBrowserServiceCompat)
+      ├─ Connection-gated MediaSession — inactive when Android Auto is disconnected
+      ├─ Browse tree (onLoadChildren) — stable 2-tab root (Lyrics / Sync) with CONTENT_STYLE hints
+      ├─ Karaoke bracket builder — buildKaraokeText()
+      └─ Transport controls proxy — forwards to KaraokePlayer or source player
 ```
 
 ## File Map
@@ -48,28 +49,36 @@ AutoLyricsApp (Application)
 
 | File | Purpose |
 |---|---|
-| `AutoLyricsApp.kt` | Application class. Initializes `MediaTracker`, starts `LyricsBrowserService`. |
-| `MainActivity.kt` | Phone UI: lyrics display, font/delay settings, tap-to-sync, audio sync, scroll handling, theme colors. |
-| `PerformanceActivity.kt` | Full-screen immersive karaoke mode with large text and word pop-out effect. |
+| `AutoLyricsApp.kt` | Application class. Initializes `MediaTracker` and starts `CarConnectionObserver`. |
+| `MainActivity.kt` | Phone UI: lyrics display, font/delay settings, tap-to-sync, AA status, battery opt shortcut, theme colors. |
+| `PerformanceActivity.kt` | Foldable-responsive full-screen karaoke mode with dynamic `StaticLayout` auto-fitting and word pop-out. |
+| `karaoke/KaraokeModels.kt` | Data classes for local karaoke tracks and YouTube search/download results. |
+| `karaoke/VocalRemover.kt` | On-device STFT spectral center-channel vocal suppressor (`MediaExtractor` + `MediaCodec`, WAV output). |
+| `karaoke/KaraokeLibrary.kt` | Persistent local karaoke track library under `filesDir/karaoke/`. |
+| `karaoke/KaraokePlayer.kt` | Singleton local player with seamless Karaoke ↔ Original audio toggle and `MediaTracker` integration. |
+| `karaoke/YouTubeHelper.kt` | Optional YouTube search and audio download helper via `NewPipeExtractor v0.27.1`. |
+| `karaoke/KaraokeActivity.kt` | Experimental Karaoke Studio UI. |
 | `model/Models.kt` | Data classes: `TrackInfo`, `LyricWord`, `LyricLine`, `AlbumColors`, `LyricsStatus`, `LyricsState`. |
-| `media/MediaTracker.kt` | Singleton. Tracks active media session, fetches lyrics, manages offset, emits `StateFlow<LyricsState>`. |
+| `media/MediaTracker.kt` | Singleton. Tracks active media session (or local karaoke track), fetches lyrics, manages offset, emits `StateFlow<LyricsState>`. |
 | `media/MediaListenerService.kt` | `NotificationListenerService` — detects media sessions. |
 | `lyrics/SyncLrcClient.kt` | HTTP client for SyncLRC API (primary source). |
 | `lyrics/LrcLibClient.kt` | HTTP client for LRCLIB API (fallback source). |
 | `lyrics/LrcParser.kt` | Parses LRC and ELRC format strings into `LyricLine` lists. |
 | `lyrics/MetadataCleaner.kt` | Normalizes track/artist strings for API queries. |
 | `lyrics/LyricsCache.kt` | In-memory lyrics cache with background refresh and queue pre-fetching. |
+| `lyrics/LyricsTranslator.kt` | On-device language detection and translation via ML Kit. |
 | `util/AlbumColorExtractor.kt` | Extracts `AlbumColors` from album art bitmaps using AndroidX Palette. |
 | `util/AudioSyncHelper.kt` | Audio-based auto-sync using `SpeechRecognizer`. Calculates offset from recognized speech. |
-| `auto/LyricsBrowserService.kt` | Android Auto integration. Browse tree, MediaSession metadata/playback, karaoke brackets, transport proxy. |
-| `auto/BootReceiver.kt` | Starts `LyricsBrowserService` on `BOOT_COMPLETED` and `MY_PACKAGE_REPLACED`. |
+| `auto/CarConnectionObserver.kt` | Observes Android Auto projection / AAOS connection state via `content://androidx.car.app.connection`. |
+| `auto/LyricsBrowserService.kt` | Android Auto integration. Connection-gated MediaSession, 2-tab browse tree, karaoke brackets, transport proxy. |
 
 ### Resources (`app/src/main/res/`)
 
 | File | Purpose |
 |---|---|
 | `layout/activity_main.xml` | Phone main UI layout. |
-| `layout/activity_performance.xml` | Full-screen performance mode layout. |
+| `layout/activity_performance.xml` | Full-screen foldable-responsive performance mode layout. |
+| `layout/activity_karaoke.xml` | Experimental Karaoke Studio UI layout. |
 | `xml/automotive_app_desc.xml` | Android Auto app descriptor. |
 | `values/themes.xml` | App theme (Material dark, no action bar). |
 | `values/colors.xml` | Color resources. |
