@@ -55,3 +55,4 @@ jobs:
         with:
           files: app/build/outputs/apk/debug/auto-lyrics-${{ steps.version.outputs.name }}.apk
           generate_release_notes: true
+          prerelease: ${{ contains(github.ref, '-') }}
