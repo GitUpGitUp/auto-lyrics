@@ -46,6 +46,9 @@ class KaraokeActivity : AppCompatActivity() {
     private lateinit var btnKpToggleMode: Button
     private lateinit var btnKpEdit: Button
 
+    private lateinit var btnEngineAi: Button
+    private lateinit var btnEngineDsp: Button
+    private lateinit var tvAiModelStatus: TextView
     private lateinit var tvStrengthVal: TextView
     private lateinit var seekStrength: SeekBar
     private lateinit var btnPickAudio: Button
@@ -66,7 +69,8 @@ class KaraokeActivity : AppCompatActivity() {
     private lateinit var layoutLibraryList: LinearLayout
 
     private var userSeeking = false
-    private var strengthPercent = 88
+    private var strengthPercent = 100
+    private var useAiEngine = true
     private var processJob: Job? = null
     private var ytSearchJob: Job? = null
 
@@ -83,6 +87,7 @@ class KaraokeActivity : AppCompatActivity() {
 
         bindViews()
         setupListeners()
+        updateEngineUi()
         refreshLibraryUi()
         observeState()
     }
@@ -100,6 +105,9 @@ class KaraokeActivity : AppCompatActivity() {
         btnKpToggleMode = findViewById(R.id.btn_kp_toggle_mode)
         btnKpEdit = findViewById(R.id.btn_kp_edit)
 
+        btnEngineAi = findViewById(R.id.btn_engine_ai)
+        btnEngineDsp = findViewById(R.id.btn_engine_dsp)
+        tvAiModelStatus = findViewById(R.id.tv_ai_model_status)
         tvStrengthVal = findViewById(R.id.tv_strength_val)
         seekStrength = findViewById(R.id.seek_strength)
         btnPickAudio = findViewById(R.id.btn_pick_audio)
@@ -124,6 +132,15 @@ class KaraokeActivity : AppCompatActivity() {
         findViewById<Button>(R.id.btn_karaoke_back).setOnClickListener { finish() }
         findViewById<Button>(R.id.btn_karaoke_perf).setOnClickListener {
             startActivity(Intent(this, PerformanceActivity::class.java))
+        }
+
+        btnEngineAi.setOnClickListener {
+            useAiEngine = true
+            updateEngineUi()
+        }
+        btnEngineDsp.setOnClickListener {
+            useAiEngine = false
+            updateEngineUi()
         }
 
         seekStrength.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
@@ -271,17 +288,7 @@ class KaraokeActivity : AppCompatActivity() {
                     VocalRemover.extractTrackMetadata(copiedFile, displayName)
                 }
 
-                updateProgress("Removing vocals: $title", 0)
-                val result = VocalRemover.removeVocals(
-                    inputFile = copiedFile,
-                    outputWavFile = outWav,
-                    strength = strength,
-                    preserveBass = true
-                ) { pct ->
-                    runOnUiThread {
-                        updateProgress("Removing vocals: $title ($pct%)", pct)
-                    }
-                }
+                val result = runSelectedEngine(copiedFile, outWav, title, strength)
 
                 val track = KaraokeTrack(
                     id = id,
@@ -426,17 +433,7 @@ class KaraokeActivity : AppCompatActivity() {
                 }
                 downloadedFile = dl.file
 
-                updateProgress("Removing vocals: ${dl.title}", 0)
-                val result = VocalRemover.removeVocals(
-                    inputFile = dl.file,
-                    outputWavFile = outWav,
-                    strength = strength,
-                    preserveBass = true
-                ) { pct ->
-                    runOnUiThread {
-                        updateProgress("Removing vocals: ${dl.title} ($pct%)", pct)
-                    }
-                }
+                val result = runSelectedEngine(dl.file, outWav, dl.title, strength)
 
                 val track = KaraokeTrack(
                     id = id,
@@ -601,6 +598,75 @@ class KaraokeActivity : AppCompatActivity() {
             }
             .setNegativeButton("Cancel", null)
             .show()
+    }
+
+    private fun updateEngineUi() {
+        val activeTint = android.content.res.ColorStateList.valueOf(Color.parseColor("#3A2F5A"))
+        val inactiveTint = android.content.res.ColorStateList.valueOf(Color.parseColor("#2A2A3E"))
+        val activeText = Color.parseColor("#FFD54F")
+        val inactiveText = Color.parseColor("#AAAACC")
+
+        btnEngineAi.backgroundTintList = if (useAiEngine) activeTint else inactiveTint
+        btnEngineAi.setTextColor(if (useAiEngine) activeText else inactiveText)
+        btnEngineDsp.backgroundTintList = if (!useAiEngine) activeTint else inactiveTint
+        btnEngineDsp.setTextColor(if (!useAiEngine) activeText else inactiveText)
+
+        if (useAiEngine) {
+            val ready = AiVocalRemover.isModelDownloaded(this)
+            tvAiModelStatus.text = if (ready) {
+                "AI model ready ✓ (UVR-MDX-NET-Inst_HQ_3)"
+            } else {
+                "AI model downloads once on first use (67 MB)"
+            }
+            tvAiModelStatus.setTextColor(
+                Color.parseColor(if (ready) "#81C784" else "#8888AA")
+            )
+        } else {
+            tvAiModelStatus.text = "Fast DSP mode: instant & offline (best for centered dry vocals)"
+            tvAiModelStatus.setTextColor(Color.parseColor("#8888AA"))
+        }
+    }
+
+    private suspend fun runSelectedEngine(
+        inputFile: File,
+        outputWav: File,
+        title: String,
+        strength: Float
+    ): VocalRemover.ProcessResult {
+        return if (useAiEngine) {
+            if (!AiVocalRemover.isModelDownloaded(this)) {
+                updateProgress("Downloading AI vocal model… (0%)", 0)
+                AiVocalRemover.ensureModelDownloaded(this) { pct ->
+                    runOnUiThread {
+                        updateProgress("Downloading AI vocal model… ($pct%)", pct)
+                    }
+                }
+                runOnUiThread { updateEngineUi() }
+            }
+            updateProgress("AI separating vocals: $title", 0)
+            AiVocalRemover.removeVocalsAi(
+                context = this,
+                inputFile = inputFile,
+                outputWavFile = outputWav,
+                strength = strength
+            ) { pct ->
+                runOnUiThread {
+                    updateProgress("AI separating vocals: $title ($pct%)", pct)
+                }
+            }
+        } else {
+            updateProgress("Removing vocals (Fast DSP): $title", 0)
+            VocalRemover.removeVocals(
+                inputFile = inputFile,
+                outputWavFile = outputWav,
+                strength = strength,
+                preserveBass = true
+            ) { pct ->
+                runOnUiThread {
+                    updateProgress("Removing vocals (Fast DSP): $title ($pct%)", pct)
+                }
+            }
+        }
     }
 
     private fun showProgress(message: String, pct: Int) {

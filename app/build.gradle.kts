@@ -11,8 +11,8 @@ android {
         applicationId = "com.autolyrics"
         minSdk = 26
         targetSdk = 34
-        versionCode = 31
-        versionName = "1.10.0"
+        versionCode = 32
+        versionName = "1.10.1"
     }
 
     signingConfigs {
@@ -78,4 +78,7 @@ dependencies {
 
     // YouTube search & audio extraction (pure Java release compatible with Kotlin 1.9.22)
     implementation("com.github.TeamNewPipe:NewPipeExtractor:v0.27.1")
+
+    // On-device neural vocal separation (UVR MDX-Net)
+    implementation("com.microsoft.onnxruntime:onnxruntime-android:1.20.0")
 }

@@ -15,7 +15,6 @@ import java.io.RandomAccessFile
 import java.nio.ByteOrder
 import kotlin.math.PI
 import kotlin.math.cos
-import kotlin.math.hypot
 import kotlin.math.sin
 import kotlin.math.tanh
 
@@ -324,7 +323,7 @@ object VocalRemover {
         }
     }
 
-    private fun softClipToPcm16(sample: Float): Short {
+    internal fun softClipToPcm16(sample: Float): Short {
         val limited = if (sample > 0.95f || sample < -0.95f) {
             tanh(sample.toDouble()).toFloat()
         } else {
@@ -333,7 +332,7 @@ object VocalRemover {
         return (limited.coerceIn(-1f, 1f) * 32767f).toInt().toShort()
     }
 
-    private fun writeWavHeader(
+    internal fun writeWavHeader(
         raf: RandomAccessFile,
         sampleRate: Int,
         channels: Int,
@@ -429,10 +428,10 @@ object VocalRemover {
                 }
 
                 val highFactor = when {
-                    freqHz <= 7000f -> 1f
-                    freqHz >= 9500f -> 0.25f
+                    freqHz <= 8000f -> 1f
+                    freqHz >= 11000f -> 0.25f
                     else -> {
-                        val t = (freqHz - 7000f) / 2500f
+                        val t = (freqHz - 8000f) / 3000f
                         1f - 0.75f * (0.5 - 0.5 * cos(PI * t)).toFloat()
                     }
                 }
@@ -498,13 +497,9 @@ object VocalRemover {
                     val sr = (lr - rr) * 0.5f
                     val si = (li - ri) * 0.5f
 
-                    val magM = hypot(mr, mi)
-                    val magS = hypot(sr, si)
-                    val centerness = ((magM - magS).coerceAtLeast(0f)) / (magM + magS + 1e-6f)
-                    val suppress = (centerness * centerness) * stereoBandWeights[k] * strength
-
-                    val midGain = 1f - suppress * 0.97f
-                    val sideGain = 1f + suppress * 0.15f
+                    val suppress = stereoBandWeights[k] * strength
+                    val midGain = 1f - suppress
+                    val sideGain = 1f + suppress * 0.25f
 
                     val outLr = mr * midGain + sr * sideGain
                     val outLi = mi * midGain + si * sideGain

@@ -291,10 +291,56 @@
                 <TextView
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:text="Pick a song (MP3, M4A, WAV, FLAC, OGG) to remove center vocals on-device and play it with synced lyrics."
+                    android:text="Pick a song (MP3, M4A, WAV, FLAC, OGG) to remove vocals on-device and play it with synced lyrics."
                     android:textColor="#8888AA"
                     android:textSize="12sp"
                     android:paddingTop="4dp"
+                    android:paddingBottom="10dp" />
+
+                <!-- Vocal removal engine selector -->
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="horizontal"
+                    android:layout_marginBottom="4dp">
+
+                    <Button
+                        android:id="@+id/btn_engine_ai"
+                        android:layout_width="0dp"
+                        android:layout_height="38dp"
+                        android:layout_weight="1"
+                        android:text="✨ AI Studio (Best)"
+                        android:textSize="11sp"
+                        android:textColor="#FFD54F"
+                        android:backgroundTint="#3A2F5A"
+                        android:insetTop="0dp"
+                        android:insetBottom="0dp"
+                        android:textAllCaps="false"
+                        style="?attr/materialButtonOutlinedStyle" />
+
+                    <Button
+                        android:id="@+id/btn_engine_dsp"
+                        android:layout_width="0dp"
+                        android:layout_height="38dp"
+                        android:layout_weight="1"
+                        android:layout_marginStart="8dp"
+                        android:text="⚡ Fast DSP"
+                        android:textSize="11sp"
+                        android:textColor="#AAAACC"
+                        android:backgroundTint="#2A2A3E"
+                        android:insetTop="0dp"
+                        android:insetBottom="0dp"
+                        android:textAllCaps="false"
+                        style="?attr/materialButtonOutlinedStyle" />
+                </LinearLayout>
+
+                <TextView
+                    android:id="@+id/tv_ai_model_status"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="AI model downloads once on first use (67 MB)"
+                    android:textColor="#8888AA"
+                    android:textSize="11sp"
                     android:paddingBottom="10dp" />
 
                 <LinearLayout
@@ -315,7 +361,7 @@
                         android:id="@+id/tv_strength_val"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:text="88%"
+                        android:text="100%"
                         android:textColor="#FFD54F"
                         android:textSize="12sp"
                         android:textStyle="bold" />
@@ -326,7 +372,7 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:max="60"
-                    android:progress="48"
+                    android:progress="60"
                     android:layout_marginTop="4dp"
                     android:layout_marginBottom="10dp" />
 
