@@ -4,6 +4,7 @@ import android.content.Intent
 import android.graphics.Color
 import android.net.Uri
 import android.os.Bundle
+import android.os.SystemClock
 import android.view.Gravity
 import android.view.View
 import android.view.inputmethod.EditorInfo
@@ -46,7 +47,10 @@ class KaraokeActivity : AppCompatActivity() {
     private lateinit var btnKpToggleMode: Button
     private lateinit var btnKpEdit: Button
 
-    private lateinit var btnEngineAi: Button
+    private enum class Engine { AI_FAST, AI_HQ, DSP }
+
+    private lateinit var btnEngineAiFast: Button
+    private lateinit var btnEngineAiHq: Button
     private lateinit var btnEngineDsp: Button
     private lateinit var tvAiModelStatus: TextView
     private lateinit var tvStrengthVal: TextView
@@ -70,7 +74,7 @@ class KaraokeActivity : AppCompatActivity() {
 
     private var userSeeking = false
     private var strengthPercent = 100
-    private var useAiEngine = true
+    private var selectedEngine = Engine.AI_FAST
     private var processJob: Job? = null
     private var ytSearchJob: Job? = null
 
@@ -105,7 +109,8 @@ class KaraokeActivity : AppCompatActivity() {
         btnKpToggleMode = findViewById(R.id.btn_kp_toggle_mode)
         btnKpEdit = findViewById(R.id.btn_kp_edit)
 
-        btnEngineAi = findViewById(R.id.btn_engine_ai)
+        btnEngineAiFast = findViewById(R.id.btn_engine_ai_fast)
+        btnEngineAiHq = findViewById(R.id.btn_engine_ai_hq)
         btnEngineDsp = findViewById(R.id.btn_engine_dsp)
         tvAiModelStatus = findViewById(R.id.tv_ai_model_status)
         tvStrengthVal = findViewById(R.id.tv_strength_val)
@@ -134,12 +139,16 @@ class KaraokeActivity : AppCompatActivity() {
             startActivity(Intent(this, PerformanceActivity::class.java))
         }
 
-        btnEngineAi.setOnClickListener {
-            useAiEngine = true
+        btnEngineAiFast.setOnClickListener {
+            selectedEngine = Engine.AI_FAST
+            updateEngineUi()
+        }
+        btnEngineAiHq.setOnClickListener {
+            selectedEngine = Engine.AI_HQ
             updateEngineUi()
         }
         btnEngineDsp.setOnClickListener {
-            useAiEngine = false
+            selectedEngine = Engine.DSP
             updateEngineUi()
         }
 
@@ -249,17 +258,7 @@ class KaraokeActivity : AppCompatActivity() {
                                 lState.lines.getOrNull(lState.currentIndex)?.text?.ifBlank { "♪" }
                                     ?: "♪"
                             }
-                            LyricsStatus.PLAIN_ONLY -> {
-                                if (lState.lines.isEmpty()) "♪" else {
-                                    val dur = lState.track?.durationMs ?: 0L
-                                    val pos = KaraokePlayer.state.value.positionMs
-                                    val idx = if (dur > 0L) {
-                                        ((pos.toFloat() / dur) * lState.lines.size).toInt()
-                                            .coerceIn(0, lState.lines.size - 1)
-                                    } else 0
-                                    lState.lines[idx].text.ifBlank { "♪" }
-                                }
-                            }
+                            LyricsStatus.PLAIN_ONLY -> "No karaoke available (plain lyrics only)"
                             else -> "♪"
                         }
                     }
@@ -422,13 +421,15 @@ class KaraokeActivity : AppCompatActivity() {
         processJob = lifecycleScope.launch {
             var downloadedFile: File? = null
             try {
+                val ytEta = ProgressEtaTracker()
                 val dl = YouTubeHelper.downloadAudio(
                     url = item.url,
                     outputDir = originalsDir,
                     fileBaseName = id
                 ) { pct ->
+                    val eta = ytEta.formatSuffix(pct)
                     runOnUiThread {
-                        updateProgress("Downloading: ${item.title} ($pct%)", pct)
+                        updateProgress("Downloading: ${item.title} ($pct%$eta)", pct)
                     }
                 }
                 downloadedFile = dl.file
@@ -606,24 +607,51 @@ class KaraokeActivity : AppCompatActivity() {
         val activeText = Color.parseColor("#FFD54F")
         val inactiveText = Color.parseColor("#AAAACC")
 
-        btnEngineAi.backgroundTintList = if (useAiEngine) activeTint else inactiveTint
-        btnEngineAi.setTextColor(if (useAiEngine) activeText else inactiveText)
-        btnEngineDsp.backgroundTintList = if (!useAiEngine) activeTint else inactiveTint
-        btnEngineDsp.setTextColor(if (!useAiEngine) activeText else inactiveText)
+        btnEngineAiFast.backgroundTintList =
+            if (selectedEngine == Engine.AI_FAST) activeTint else inactiveTint
+        btnEngineAiFast.setTextColor(
+            if (selectedEngine == Engine.AI_FAST) activeText else inactiveText
+        )
+        btnEngineAiHq.backgroundTintList =
+            if (selectedEngine == Engine.AI_HQ) activeTint else inactiveTint
+        btnEngineAiHq.setTextColor(
+            if (selectedEngine == Engine.AI_HQ) activeText else inactiveText
+        )
+        btnEngineDsp.backgroundTintList =
+            if (selectedEngine == Engine.DSP) activeTint else inactiveTint
+        btnEngineDsp.setTextColor(
+            if (selectedEngine == Engine.DSP) activeText else inactiveText
+        )
 
-        if (useAiEngine) {
-            val ready = AiVocalRemover.isModelDownloaded(this)
-            tvAiModelStatus.text = if (ready) {
-                "AI model ready ✓ (UVR-MDX-NET-Inst_HQ_3)"
-            } else {
-                "AI model downloads once on first use (67 MB)"
+        when (selectedEngine) {
+            Engine.AI_FAST -> {
+                val model = AiVocalRemover.AiModel.FAST_KARAOKE
+                val ready = AiVocalRemover.isModelDownloaded(this, model)
+                tvAiModelStatus.text = if (ready) {
+                    "AI Fast ready ✓ (${model.label}) · ~3x faster"
+                } else {
+                    "AI Fast downloads once on first use (${model.sizeMb} MB) · ~3x faster"
+                }
+                tvAiModelStatus.setTextColor(
+                    Color.parseColor(if (ready) "#81C784" else "#8888AA")
+                )
             }
-            tvAiModelStatus.setTextColor(
-                Color.parseColor(if (ready) "#81C784" else "#8888AA")
-            )
-        } else {
-            tvAiModelStatus.text = "Fast DSP mode: instant & offline (best for centered dry vocals)"
-            tvAiModelStatus.setTextColor(Color.parseColor("#8888AA"))
+            Engine.AI_HQ -> {
+                val model = AiVocalRemover.AiModel.HQ_INSTRUMENTAL
+                val ready = AiVocalRemover.isModelDownloaded(this, model)
+                tvAiModelStatus.text = if (ready) {
+                    "AI HQ ready ✓ (${model.label}) · best quality"
+                } else {
+                    "AI HQ downloads once on first use (${model.sizeMb} MB) · best quality"
+                }
+                tvAiModelStatus.setTextColor(
+                    Color.parseColor(if (ready) "#81C784" else "#8888AA")
+                )
+            }
+            Engine.DSP -> {
+                tvAiModelStatus.text = "DSP mode: instant & offline (best for centered dry vocals)"
+                tvAiModelStatus.setTextColor(Color.parseColor("#8888AA"))
+            }
         }
     }
 
@@ -633,37 +661,91 @@ class KaraokeActivity : AppCompatActivity() {
         title: String,
         strength: Float
     ): VocalRemover.ProcessResult {
-        return if (useAiEngine) {
-            if (!AiVocalRemover.isModelDownloaded(this)) {
-                updateProgress("Downloading AI vocal model… (0%)", 0)
-                AiVocalRemover.ensureModelDownloaded(this) { pct ->
+        val model = when (selectedEngine) {
+            Engine.AI_FAST -> AiVocalRemover.AiModel.FAST_KARAOKE
+            Engine.AI_HQ -> AiVocalRemover.AiModel.HQ_INSTRUMENTAL
+            Engine.DSP -> null
+        }
+
+        if (model != null) {
+            if (!AiVocalRemover.isModelDownloaded(this, model)) {
+                val dlEta = ProgressEtaTracker()
+                updateProgress("Downloading AI model… 0%", 0)
+                AiVocalRemover.ensureModelDownloaded(this, model) { pct ->
+                    val eta = dlEta.formatSuffix(pct)
                     runOnUiThread {
-                        updateProgress("Downloading AI vocal model… ($pct%)", pct)
+                        updateProgress("Downloading AI model… $pct%$eta", pct)
                     }
                 }
                 runOnUiThread { updateEngineUi() }
             }
-            updateProgress("AI separating vocals: $title", 0)
-            AiVocalRemover.removeVocalsAi(
+            val aiEta = ProgressEtaTracker()
+            val label = if (selectedEngine == Engine.AI_FAST) "AI Fast" else "AI HQ"
+            updateProgress("$label separating vocals: $title", 0)
+            return AiVocalRemover.removeVocalsAi(
                 context = this,
                 inputFile = inputFile,
                 outputWavFile = outputWav,
+                model = model,
                 strength = strength
             ) { pct ->
+                val eta = aiEta.formatSuffix(pct)
                 runOnUiThread {
-                    updateProgress("AI separating vocals: $title ($pct%)", pct)
+                    updateProgress("$label separating vocals: $title ($pct%$eta)", pct)
                 }
             }
         } else {
-            updateProgress("Removing vocals (Fast DSP): $title", 0)
-            VocalRemover.removeVocals(
+            val dspEta = ProgressEtaTracker()
+            updateProgress("Removing vocals (DSP): $title", 0)
+            return VocalRemover.removeVocals(
                 inputFile = inputFile,
                 outputWavFile = outputWav,
                 strength = strength,
                 preserveBass = true
             ) { pct ->
+                val eta = dspEta.formatSuffix(pct)
                 runOnUiThread {
-                    updateProgress("Removing vocals (Fast DSP): $title ($pct%)", pct)
+                    updateProgress("Removing vocals (DSP): $title ($pct%$eta)", pct)
+                }
+            }
+        }
+    }
+
+    private class ProgressEtaTracker {
+        private var startMs: Long = SystemClock.elapsedRealtime()
+        private var smoothedRemainingMs: Double = -1.0
+
+        fun reset() {
+            startMs = SystemClock.elapsedRealtime()
+            smoothedRemainingMs = -1.0
+        }
+
+        @Synchronized
+        fun formatSuffix(pct: Int): String {
+            if (pct >= 100) return ""
+            val elapsedMs = (SystemClock.elapsedRealtime() - startMs).coerceAtLeast(0L)
+            if (pct <= 0) {
+                return if (elapsedMs >= 2000L) " · estimating…" else ""
+            }
+            if (elapsedMs < 1500L && pct < 5) {
+                return " · estimating…"
+            }
+
+            val rawRemMs = (elapsedMs.toDouble() * (100 - pct)) / pct.toDouble()
+            smoothedRemainingMs = if (smoothedRemainingMs < 0.0) {
+                rawRemMs
+            } else {
+                smoothedRemainingMs * 0.65 + rawRemMs * 0.35
+            }
+
+            val sec = (smoothedRemainingMs / 1000.0).toLong().coerceAtLeast(0L)
+            return when {
+                sec < 5L -> " · ~< 5s left"
+                sec < 60L -> " · ~${sec}s left"
+                else -> {
+                    val m = sec / 60L
+                    val s = sec % 60L
+                    " · ~${m}m ${s}s left"
                 }
             }
         }

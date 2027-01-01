@@ -59,7 +59,6 @@ class PerformanceActivity : AppCompatActivity() {
 
     private var lastRenderedIndex = -1
     private var lastRenderedWord = -1
-    private var lastPlainRenderedIndex = -1
     private var lastFittedText: String? = null
     private var lastContainerWidth = 0
     private var lastContainerHeight = 0
@@ -229,7 +228,9 @@ class PerformanceActivity : AppCompatActivity() {
                 showStatusText("Error loading lyrics")
             }
             LyricsStatus.PLAIN_ONLY -> {
-                renderPlain(state, forceRefit)
+                clearSideLines()
+                showStatusText("No karaoke available")
+                updateTranslation("Only plain (unsynced) lyrics found for this track")
             }
             LyricsStatus.FOUND -> {
                 renderSynced(state, accentColor, forceRefit)
@@ -250,42 +251,8 @@ class PerformanceActivity : AppCompatActivity() {
         wordPopAnimator?.cancel()
         lastRenderedIndex = -1
         lastRenderedWord = -1
-        lastPlainRenderedIndex = -1
         fitCurrentLineText(text, forceRefit = true)
         currentLine.text = text
-    }
-
-    private fun renderPlain(state: LyricsState, forceRefit: Boolean) {
-        val lines = state.lines
-        if (lines.isEmpty()) {
-            clearSideLines()
-            showStatusText("♪")
-            return
-        }
-
-        val durationMs = state.track?.durationMs ?: 0
-        val posMs = try {
-            mediaTracker.getCurrentPositionMs().coerceAtLeast(0)
-        } catch (_: Exception) { 0L }
-
-        val idx = if (durationMs > 0) {
-            ((posMs.toFloat() / durationMs) * lines.size).toInt()
-                .coerceIn(0, lines.size - 1)
-        } else 0
-
-        if (!forceRefit && idx == lastPlainRenderedIndex) return
-        lastPlainRenderedIndex = idx
-
-        wordPopAnimator?.cancel()
-        updateSideLine(prev2Line, lines.getOrNull(idx - 2)?.text)
-        updateSideLine(prevLine, lines.getOrNull(idx - 1)?.text)
-        updateSideLine(nextLine, lines.getOrNull(idx + 1)?.text)
-        updateSideLine(next2Line, lines.getOrNull(idx + 2)?.text)
-
-        val lineText = lines[idx].text.ifBlank { "♪" }
-        fitCurrentLineText(lineText, forceRefit)
-        currentLine.text = lineText
-        updateTranslation(state.translatedLines?.getOrNull(idx))
     }
 
     private fun renderSynced(state: LyricsState, accentColor: Int, forceRefit: Boolean) {

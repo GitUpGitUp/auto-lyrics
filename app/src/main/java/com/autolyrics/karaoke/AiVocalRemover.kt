@@ -26,36 +26,58 @@ import kotlin.math.sin
 import kotlin.math.sqrt
 
 /**
- * On-device neural vocal separator running the official UVR-MDX-NET-Inst_HQ_3
- * ONNX model via ONNX Runtime Android.
+ * On-device neural vocal separator running official UVR-MDX-NET ONNX models
+ * via ONNX Runtime Android with XNNPACK ARM acceleration.
  *
- * Official model parameters (`model_data.json` hash `55657dd70583b0fedfba5f67df11d711`):
- * - Sample rate: 44100 Hz (auto-resampled linearly if input differs)
- * - n_fft: 6144 (computed via exact 3 x 2048 mixed-radix FFT)
- * - hop_length: 1024
- * - dim_f: 3072 (bins 0..2 zeroed on input; Nyquist bin 3072 zero-padded on ISTFT)
- * - dim_t: 256
- * - compensate: 1.022
+ * Verified official parameters from UVR `model_data.json`:
+ * - FAST_KARAOKE (`UVR_MDXNET_KARA.onnx`, md5 `2f5501189a2f6db6349916fabe8c90de`):
+ *   n_fft=6144, hop=1024, dim_f=2048, dim_t=256, compensate=1.035, primary_stem="Vocals"
+ * - HQ_INSTRUMENTAL (`UVR-MDX-NET-Inst_HQ_3.onnx`, md5 `55657dd70583b0fedfba5f67df11d711`):
+ *   n_fft=6144, hop=1024, dim_f=3072, dim_t=256, compensate=1.022, primary_stem="Instrumental"
  */
 object AiVocalRemover {
 
-    const val MODEL_NAME = "UVR-MDX-NET-Inst_HQ_3.onnx"
-    private const val MODEL_URL =
-        "https://github.com/TRvlvr/model_repo/releases/download/all_public_uvr_models/UVR-MDX-NET-Inst_HQ_3.onnx"
-    private const val MIN_VALID_MODEL_BYTES = 50_000_000L
+    enum class AiModel(
+        val fileName: String,
+        val url: String,
+        val sizeMb: Int,
+        val minValidBytes: Long,
+        val dimF: Int,
+        val compensate: Float,
+        val outputsVocals: Boolean,
+        val label: String
+    ) {
+        FAST_KARAOKE(
+            fileName = "UVR_MDXNET_KARA.onnx",
+            url = "https://github.com/TRvlvr/model_repo/releases/download/all_public_uvr_models/UVR_MDXNET_KARA.onnx",
+            sizeMb = 30,
+            minValidBytes = 25_000_000L,
+            dimF = 2048,
+            compensate = 1.035f,
+            outputsVocals = true,
+            label = "UVR-MDX-NET Karaoke (~30 MB)"
+        ),
+        HQ_INSTRUMENTAL(
+            fileName = "UVR-MDX-NET-Inst_HQ_3.onnx",
+            url = "https://github.com/TRvlvr/model_repo/releases/download/all_public_uvr_models/UVR-MDX-NET-Inst_HQ_3.onnx",
+            sizeMb = 67,
+            minValidBytes = 50_000_000L,
+            dimF = 3072,
+            compensate = 1.022f,
+            outputsVocals = false,
+            label = "UVR-MDX-NET Inst HQ 3 (~67 MB)"
+        )
+    }
 
     private const val TARGET_SAMPLE_RATE = 44100
     private const val N_FFT = 6144
     private const val SUB_FFT = 2048 // N_FFT = 3 * SUB_FFT
     private const val HOP_LENGTH = 1024
-    private const val DIM_F = 3072
     private const val DIM_T = 256
     private const val TRIM = N_FFT / 2 // 3072
     private const val CHUNK_SIZE = HOP_LENGTH * (DIM_T - 1) // 261120
     private const val GEN_SIZE = CHUNK_SIZE - 2 * TRIM // 254976
     private const val PADDED_LEN = CHUNK_SIZE + 2 * TRIM // 267264
-    private const val CH_STRIDE = DIM_F * DIM_T // 786432
-    private const val COMPENSATE = 1.022f
 
     private val SQRT3_OVER_2 = (sqrt(3.0) / 2.0).toFloat()
 
@@ -67,38 +89,39 @@ object AiVocalRemover {
             .build()
     }
 
-    fun getModelFile(context: Context): File {
+    fun getModelFile(context: Context, model: AiModel): File {
         val dir = File(KaraokeLibrary.getBaseDir(context), "models").apply { mkdirs() }
-        return File(dir, MODEL_NAME)
+        return File(dir, model.fileName)
     }
 
-    fun isModelDownloaded(context: Context): Boolean {
-        val f = getModelFile(context)
-        return f.exists() && f.length() > MIN_VALID_MODEL_BYTES
+    fun isModelDownloaded(context: Context, model: AiModel): Boolean {
+        val f = getModelFile(context, model)
+        return f.exists() && f.length() > model.minValidBytes
     }
 
-    fun deleteModel(context: Context) {
+    fun deleteModel(context: Context, model: AiModel) {
         try {
-            val f = getModelFile(context)
+            val f = getModelFile(context, model)
             if (f.exists()) f.delete()
         } catch (_: Exception) { }
     }
 
     suspend fun ensureModelDownloaded(
         context: Context,
+        model: AiModel,
         onProgress: (Int) -> Unit = {}
     ): File = withContext(Dispatchers.IO) {
-        val target = getModelFile(context)
-        if (target.exists() && target.length() > MIN_VALID_MODEL_BYTES) {
+        val target = getModelFile(context, model)
+        if (target.exists() && target.length() > model.minValidBytes) {
             onProgress(100)
             return@withContext target
         }
 
-        val partFile = File(target.parentFile, "$MODEL_NAME.part")
+        val partFile = File(target.parentFile, "${model.fileName}.part")
         var completed = false
         try {
             val req = Request.Builder()
-                .url(MODEL_URL)
+                .url(model.url)
                 .get()
                 .build()
 
@@ -132,7 +155,7 @@ object AiVocalRemover {
                 }
             }
 
-            if (partFile.length() <= MIN_VALID_MODEL_BYTES) {
+            if (partFile.length() <= model.minValidBytes) {
                 throw IllegalStateException("Downloaded model file is incomplete")
             }
 
@@ -155,15 +178,19 @@ object AiVocalRemover {
         context: Context,
         inputFile: File,
         outputWavFile: File,
+        model: AiModel = AiModel.FAST_KARAOKE,
         strength: Float = 1.0f,
         onProgress: (Int) -> Unit = {}
     ): VocalRemover.ProcessResult = withContext(Dispatchers.Default) {
-        val modelFile = getModelFile(context)
-        if (!modelFile.exists() || modelFile.length() <= MIN_VALID_MODEL_BYTES) {
+        val modelFile = getModelFile(context, model)
+        if (!modelFile.exists() || modelFile.length() <= model.minValidBytes) {
             throw IllegalStateException("AI model not downloaded")
         }
 
         val clampedStrength = strength.coerceIn(0f, 1f)
+        val dimF = model.dimF
+        val chStride = dimF * DIM_T
+
         val env = OrtEnvironment.getEnvironment()
         val opts = OrtSession.SessionOptions()
         var session: OrtSession? = null
@@ -173,9 +200,17 @@ object AiVocalRemover {
         var succeeded = false
 
         try {
-            opts.setIntraOpNumThreads(Runtime.getRuntime().availableProcessors().coerceIn(2, 6))
+            val threads = Runtime.getRuntime().availableProcessors().coerceIn(4, 8)
             opts.setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT)
-            // Load directly from disk so the 67 MB model doesn't sit in JVM heap.
+            // Enable XNNPACK for noticeably faster ARM64 float32 conv inference.
+            try {
+                opts.addXnnpack(mapOf("intra_op_num_threads" to threads.toString()))
+                opts.setIntraOpNumThreads(1) // avoid thread-pool contention with XNNPACK
+            } catch (_: Exception) {
+                opts.setIntraOpNumThreads(threads)
+            }
+
+            // Load directly from disk so the model doesn't sit in JVM heap.
             session = env.createSession(modelFile.absolutePath, opts)
             val inputName = session.inputNames.first()
 
@@ -227,10 +262,10 @@ object AiVocalRemover {
             raf.setLength(0L)
             VocalRemover.writeWavHeader(raf, TARGET_SAMPLE_RATE, 2, 0L)
 
-            val stft = MdxStft()
-            val inputTensor = FloatArray(4 * CH_STRIDE)
-            val outputTensor = FloatArray(4 * CH_STRIDE)
-            val tensorShape = longArrayOf(1L, 4L, DIM_F.toLong(), DIM_T.toLong())
+            val stft = MdxStft(dimF)
+            val inputTensor = FloatArray(4 * chStride)
+            val outputTensor = FloatArray(4 * chStride)
+            val tensorShape = longArrayOf(1L, 4L, dimF.toLong(), DIM_T.toLong())
 
             val ringL = FloatArray(CHUNK_SIZE)
             val ringR = FloatArray(CHUNK_SIZE)
@@ -239,7 +274,7 @@ object AiVocalRemover {
             // Start with TRIM leading zeros so the first middle slice aligns at input frame 0.
             var ringFill = TRIM
 
-            val outPcmBytes = ByteArray(GEN_SIZE * 4) // reused across chunks
+            val outPcmBytes = ByteArray(GEN_SIZE * 4)
 
             var totalInputFrames = 0L
             var totalOutputFrames = 0L
@@ -258,18 +293,33 @@ object AiVocalRemover {
                 if (count <= 0) return
 
                 var bi = 0
-                val mixGain = 1f - clampedStrength
-                val instGain = COMPENSATE * clampedStrength
-                for (i in 0 until count) {
-                    val idx = TRIM + i
-                    val l = ringL[idx] * mixGain + outL[idx] * instGain
-                    val r = ringR[idx] * mixGain + outR[idx] * instGain
-                    val ls = VocalRemover.softClipToPcm16(l)
-                    val rs = VocalRemover.softClipToPcm16(r)
-                    outPcmBytes[bi++] = (ls.toInt() and 0xFF).toByte()
-                    outPcmBytes[bi++] = ((ls.toInt() shr 8) and 0xFF).toByte()
-                    outPcmBytes[bi++] = (rs.toInt() and 0xFF).toByte()
-                    outPcmBytes[bi++] = ((rs.toInt() shr 8) and 0xFF).toByte()
+                if (model.outputsVocals) {
+                    val vocGain = model.compensate * clampedStrength
+                    for (i in 0 until count) {
+                        val idx = TRIM + i
+                        val l = ringL[idx] - outL[idx] * vocGain
+                        val r = ringR[idx] - outR[idx] * vocGain
+                        val ls = VocalRemover.softClipToPcm16(l)
+                        val rs = VocalRemover.softClipToPcm16(r)
+                        outPcmBytes[bi++] = (ls.toInt() and 0xFF).toByte()
+                        outPcmBytes[bi++] = ((ls.toInt() shr 8) and 0xFF).toByte()
+                        outPcmBytes[bi++] = (rs.toInt() and 0xFF).toByte()
+                        outPcmBytes[bi++] = ((rs.toInt() shr 8) and 0xFF).toByte()
+                    }
+                } else {
+                    val mixGain = 1f - clampedStrength
+                    val instGain = model.compensate * clampedStrength
+                    for (i in 0 until count) {
+                        val idx = TRIM + i
+                        val l = ringL[idx] * mixGain + outL[idx] * instGain
+                        val r = ringR[idx] * mixGain + outR[idx] * instGain
+                        val ls = VocalRemover.softClipToPcm16(l)
+                        val rs = VocalRemover.softClipToPcm16(r)
+                        outPcmBytes[bi++] = (ls.toInt() and 0xFF).toByte()
+                        outPcmBytes[bi++] = ((ls.toInt() shr 8) and 0xFF).toByte()
+                        outPcmBytes[bi++] = (rs.toInt() and 0xFF).toByte()
+                        outPcmBytes[bi++] = ((rs.toInt() shr 8) and 0xFF).toByte()
+                    }
                 }
                 raf?.write(outPcmBytes, 0, count * 4)
                 totalOutputFrames += count
@@ -488,10 +538,12 @@ object AiVocalRemover {
     }
 
     /**
-     * Exact PyTorch-compatible STFT / ISTFT for n_fft = 6144, hop = 1024, dim_f = 3072.
+     * Exact PyTorch-compatible STFT / ISTFT for n_fft = 6144, hop = 1024, configurable dim_f.
      * Uses a 3 x 2048 mixed-radix FFT with precomputed twiddle tables and periodic Hann window.
      */
-    private class MdxStft {
+    private class MdxStft(private val dimF: Int) {
+        private val chStride = dimF * DIM_T
+
         private val hannWindow = FloatArray(N_FFT) { i ->
             (0.5 - 0.5 * cos(2.0 * PI * i / N_FFT)).toFloat()
         }
@@ -514,7 +566,6 @@ object AiVocalRemover {
         private val i2 = FloatArray(SUB_FFT)
 
         init {
-            // Bit-reversal table for SUB_FFT = 2048
             var j = 0
             for (i in 1 until SUB_FFT) {
                 var bit = SUB_FFT shr 1
@@ -526,7 +577,6 @@ object AiVocalRemover {
                 bitRev[i] = j
             }
 
-            // Precompute exact Hann-squared overlap-add denominator
             for (t in 0 until DIM_T) {
                 val off = t * HOP_LENGTH
                 for (i in 0 until N_FFT) {
@@ -550,15 +600,14 @@ object AiVocalRemover {
         }
 
         private fun forwardChannel(src: FloatArray, outTensor: FloatArray, chReal: Int, chImag: Int) {
-            // Reflect-pad TRIM samples on both ends (matches torch.stft center=True)
             for (i in 0 until TRIM) {
                 padded[TRIM - 1 - i] = src[i + 1]
                 padded[TRIM + CHUNK_SIZE + i] = src[CHUNK_SIZE - 2 - i]
             }
             System.arraycopy(src, 0, padded, TRIM, CHUNK_SIZE)
 
-            val realBase = chReal * CH_STRIDE
-            val imagBase = chImag * CH_STRIDE
+            val realBase = chReal * chStride
+            val imagBase = chImag * chStride
 
             for (t in 0 until DIM_T) {
                 val off = t * HOP_LENGTH
@@ -577,7 +626,7 @@ object AiVocalRemover {
                 outTensor[realBase + 2 * DIM_T + t] = 0f
                 outTensor[imagBase + 2 * DIM_T + t] = 0f
 
-                for (k in 3 until DIM_F) {
+                for (k in 3 until dimF) {
                     val idx = k * DIM_T + t
                     outTensor[realBase + idx] = frameR[k]
                     outTensor[imagBase + idx] = frameI[k]
@@ -587,16 +636,18 @@ object AiVocalRemover {
 
         private fun inverseChannel(inTensor: FloatArray, chReal: Int, chImag: Int, dst: FloatArray) {
             olaBuf.fill(0f)
-            val realBase = chReal * CH_STRIDE
-            val imagBase = chImag * CH_STRIDE
+            val realBase = chReal * chStride
+            val imagBase = chImag * chStride
 
             for (t in 0 until DIM_T) {
+                // Zero full spectrum first so bins >= dimF stay zero for models with dimF < N_FFT/2.
+                frameR.fill(0f)
+                frameI.fill(0f)
+
                 frameR[0] = inTensor[realBase + t]
                 frameI[0] = 0f
-                frameR[DIM_F] = 0f
-                frameI[DIM_F] = 0f
 
-                for (k in 1 until DIM_F) {
+                for (k in 1 until dimF) {
                     val idx = k * DIM_T + t
                     val vr = inTensor[realBase + idx]
                     val vi = inTensor[imagBase + idx]
@@ -621,7 +672,6 @@ object AiVocalRemover {
         }
 
         private fun fft6144(inverse: Boolean) {
-            // Split into 3 decimated sub-arrays of length 2048
             var s = 0
             for (m in 0 until SUB_FFT) {
                 r0[m] = frameR[s]; i0[m] = frameI[s]
@@ -681,7 +731,7 @@ object AiVocalRemover {
             }
 
             var len = 2
-            var stride = N_FFT / 2 // 6144 / len = angle step in cosTable/sinTable
+            var stride = N_FFT / 2
             while (len <= SUB_FFT) {
                 val half = len shr 1
                 var i = 0

@@ -18,7 +18,7 @@ Auto Lyrics is an Android companion app that displays real-time synced and karao
 - **`karaoke/`** (experimental):
   - `KaraokeModels.kt`: Data models (`KaraokeTrack`, `YouTubeSearchResult`, `DownloadedAudio`).
   - `VocalRemover.kt`: Fast built-in STFT band-limited Mid-Side vocal suppressor (`MediaExtractor` + `MediaCodec`, 2048-pt FFT, 512 hop, Hann OLA, bass preservation + high-air preservation, mono fallback attenuation, writes 16-bit PCM WAV).
-  - `AiVocalRemover.kt`: On-device neural vocal separator powered by `onnxruntime-android:1.20.0` running the official downloadable `UVR-MDX-NET-Inst_HQ_3.onnx` model (~67 MB, `n_fft=6144` mixed-radix 3×2048 FFT, `hop=1024`, `dim_f=3072`, `dim_t=256`, `compensate=1.022`, linear resampling to 44.1 kHz).
+  - `AiVocalRemover.kt`: On-device neural vocal separator powered by `onnxruntime-android:1.20.0` with XNNPACK ARM64 acceleration and two selectable downloadable UVR-MDX-NET models: `FAST_KARAOKE` (`UVR_MDXNET_KARA.onnx`, ~30 MB, `dim_f=2048`, `outputsVocals=true`, `compensate=1.035`) and `HQ_INSTRUMENTAL` (`UVR-MDX-NET-Inst_HQ_3.onnx`, ~67 MB, `dim_f=3072`, `outputsVocals=false`, `compensate=1.022`). Both use `n_fft=6144` mixed-radix 3×2048 FFT, `hop=1024`, `dim_t=256`, and linear resampling to 44.1 kHz.
   - `KaraokeLibrary.kt`: Persistent local library under `filesDir/karaoke/` (`originals/`, `processed/`, `tracks.json`).
   - `KaraokePlayer.kt`: Singleton `MediaPlayer` with audio focus, seamless Karaoke ↔ Original mode toggle at the same position, and `MediaTracker` local mode integration.
   - `YouTubeHelper.kt`: Extra/optional search and audio download powered by `NewPipeExtractor v0.27.1` with an `OkHttpDownloader`.
@@ -77,7 +77,7 @@ Auto Lyrics is an Android companion app that displays real-time synced and karao
 - Battery optimization exemption shortcut + live AA status indicator in settings.
 
 ### Experimental
-- **Karaoke Studio** (`karaoke/`): Two selectable on-device vocal removal engines — **AI Studio** (`AiVocalRemover.kt` / downloadable `UVR-MDX-NET-Inst_HQ_3.onnx` via `onnxruntime-android:1.20.0`) and **Fast DSP** (`VocalRemover.kt` band-limited Mid-Side STFT suppressor) — plus persistent library, seamless Karaoke ↔ Original toggle, metadata editing for lyrics lookup, and Performance Mode launch.
+- **Karaoke Studio** (`karaoke/`): Three selectable on-device vocal removal engines — **AI Fast** (`UVR_MDXNET_KARA.onnx`, ~30 MB, XNNPACK), **AI HQ** (`UVR-MDX-NET-Inst_HQ_3.onnx`, ~67 MB, XNNPACK), and **Fast DSP** (`VocalRemover.kt` band-limited Mid-Side STFT suppressor) — with smoothed ETA progress estimates, persistent library, seamless Karaoke ↔ Original toggle, metadata editing for lyrics lookup, and Performance Mode launch (`PLAIN_ONLY` lyrics display "No karaoke available").
 - **YouTube Search & Audio Download (Extra)**: Optional collapsible section inside Karaoke Studio using `NewPipeExtractor v0.27.1` to search and download audio directly into the vocal remover pipeline.
 
 ### Future Ideas

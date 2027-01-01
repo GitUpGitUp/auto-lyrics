@@ -305,17 +305,36 @@
                     android:layout_marginBottom="4dp">
 
                     <Button
-                        android:id="@+id/btn_engine_ai"
+                        android:id="@+id/btn_engine_ai_fast"
                         android:layout_width="0dp"
                         android:layout_height="38dp"
                         android:layout_weight="1"
-                        android:text="✨ AI Studio (Best)"
+                        android:text="⚡ AI Fast"
                         android:textSize="11sp"
                         android:textColor="#FFD54F"
                         android:backgroundTint="#3A2F5A"
                         android:insetTop="0dp"
                         android:insetBottom="0dp"
                         android:textAllCaps="false"
+                        android:paddingStart="6dp"
+                        android:paddingEnd="6dp"
+                        style="?attr/materialButtonOutlinedStyle" />
+
+                    <Button
+                        android:id="@+id/btn_engine_ai_hq"
+                        android:layout_width="0dp"
+                        android:layout_height="38dp"
+                        android:layout_weight="1"
+                        android:layout_marginStart="6dp"
+                        android:text="✨ AI HQ"
+                        android:textSize="11sp"
+                        android:textColor="#AAAACC"
+                        android:backgroundTint="#2A2A3E"
+                        android:insetTop="0dp"
+                        android:insetBottom="0dp"
+                        android:textAllCaps="false"
+                        android:paddingStart="6dp"
+                        android:paddingEnd="6dp"
                         style="?attr/materialButtonOutlinedStyle" />
 
                     <Button
@@ -323,14 +342,16 @@
                         android:layout_width="0dp"
                         android:layout_height="38dp"
                         android:layout_weight="1"
-                        android:layout_marginStart="8dp"
-                        android:text="⚡ Fast DSP"
+                        android:layout_marginStart="6dp"
+                        android:text="🎛 DSP"
                         android:textSize="11sp"
                         android:textColor="#AAAACC"
                         android:backgroundTint="#2A2A3E"
                         android:insetTop="0dp"
                         android:insetBottom="0dp"
                         android:textAllCaps="false"
+                        android:paddingStart="6dp"
+                        android:paddingEnd="6dp"
                         style="?attr/materialButtonOutlinedStyle" />
                 </LinearLayout>
 
